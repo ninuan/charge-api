@@ -4,6 +4,9 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   skipTrailingSlashRedirect: true,
   trailingSlash: true,
+  experimental: {
+    optimizePackageImports: ["lucide-react", "@base-ui/react"],
+  },
   ...(process.env.NODE_ENV !== "development" ? { output: "export" } : {}),
   ...(process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_API_TARGET
     ? {

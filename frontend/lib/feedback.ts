@@ -1,13 +1,86 @@
 "use client"
 
 import type { ReactNode } from "react"
-import { toast, type ExternalToast } from "sonner"
+import type { ExternalToast } from "sonner"
 
 import {
   dismissFeedbackBanner,
   showFeedbackBanner,
   type FeedbackBannerSeverity,
 } from "@/lib/feedback-banner"
+
+type ToastMethod = "success" | "info" | "warning" | "error"
+type SonnerToast = (typeof import("sonner"))["toast"]
+type PendingToast = {
+  method: ToastMethod
+  title: string
+  options: ExternalToast
+}
+
+let loadedToast: SonnerToast | null = null
+let toastLoader: Promise<SonnerToast> | null = null
+let toasterDemandListener: (() => void) | null = null
+let toasterMounted = false
+const pendingToasts: PendingToast[] = []
+
+function loadSonnerToast(): Promise<SonnerToast> {
+  if (loadedToast) return Promise.resolve(loadedToast)
+  toastLoader ??= import("sonner").then((mod) => {
+    loadedToast = mod.toast
+    return mod.toast
+  })
+  return toastLoader
+}
+
+function flushPendingToasts() {
+  if (!loadedToast || !pendingToasts.length) return
+  const queue = pendingToasts.splice(0, pendingToasts.length)
+  for (const item of queue) {
+    loadedToast[item.method](item.title, item.options)
+  }
+}
+
+export function subscribeToasterDemand(listener: () => void) {
+  toasterDemandListener = listener
+  if (pendingToasts.length > 0 || loadedToast) {
+    listener()
+  }
+  return () => {
+    if (toasterDemandListener === listener) {
+      toasterDemandListener = null
+    }
+  }
+}
+
+export function markToasterMounted() {
+  toasterMounted = true
+  void loadSonnerToast().then(() => {
+    if (toasterMounted) flushPendingToasts()
+  })
+  return () => {
+    toasterMounted = false
+  }
+}
+
+function dispatchToast(
+  method: ToastMethod,
+  title: string,
+  options: ExternalToast
+) {
+  if (toasterDemandListener && !toasterMounted) {
+    pendingToasts.push({ method, title, options })
+    toasterDemandListener()
+    void loadSonnerToast()
+    return undefined
+  }
+  if (loadedToast) {
+    return loadedToast[method](title, options)
+  }
+  void loadSonnerToast().then((toast) => {
+    toast[method](title, options)
+  })
+  return undefined
+}
 
 type FeedbackOptions = Omit<ExternalToast, "description"> & {
   description?: ReactNode
@@ -51,13 +124,13 @@ function withDuration(
 
 export const notify = {
   success(title: string, options: FeedbackOptions = {}) {
-    return toast.success(title, withDuration(title, options, 3_500))
+    return dispatchToast("success", title, withDuration(title, options, 3_500))
   },
   info(title: string, options: FeedbackOptions = {}) {
-    return toast.info(title, withDuration(title, options, 4_500))
+    return dispatchToast("info", title, withDuration(title, options, 4_500))
   },
   warning(title: string, options: FeedbackOptions = {}) {
-    return toast.warning(title, withDuration(title, options, 5_500))
+    return dispatchToast("warning", title, withDuration(title, options, 5_500))
   },
   error(reason: unknown, options: ErrorFeedbackOptions = {}) {
     const {
@@ -93,7 +166,7 @@ export const notify = {
         details,
       })
     }
-    return toast.error(title ?? message, {
+    return dispatchToast("error", title ?? message, {
       ...withDuration(title ?? message, toastOptions, 6_500),
       description:
         toastOptions.description ??
@@ -101,7 +174,16 @@ export const notify = {
     })
   },
   dismiss(id?: string | number) {
-    return toast.dismiss(id)
+    if (id !== undefined) {
+      for (let i = pendingToasts.length - 1; i >= 0; i -= 1) {
+        if (pendingToasts[i]?.options.id === id) {
+          pendingToasts.splice(i, 1)
+        }
+      }
+    } else {
+      pendingToasts.length = 0
+    }
+    return loadedToast?.dismiss(id)
   },
   banner({
     id,

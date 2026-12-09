@@ -35,16 +35,6 @@ import {
 import type { DashboardSnapshot, Pile, Port, SharedPile } from "@/lib/types"
 import { AnnouncementStrip } from "@/components/announcement-strip"
 import { AppShell } from "@/components/app-shell"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import { Input } from "@/components/ui/input"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { useDashboard } from "@/lib/dashboard-context"
 import { useAuth } from "@/lib/auth-context"
 import { useWatch } from "@/lib/watch-context"
@@ -80,6 +70,11 @@ const LazyAddPileDialog = dynamic(
     import("@/components/add-pile-dialog").then(
       (module) => module.AddPileDialog
     ),
+  { ssr: false }
+)
+
+const LazyPileModalDialog = dynamic(
+  () => import("./pile-modal-dialog").then((module) => module.PileModalDialog),
   { ssr: false }
 )
 
@@ -1894,94 +1889,22 @@ function PileDetail({
         </p>
       </section>
 
-      <Dialog
-        open={modal !== null}
-        onOpenChange={(open) => !open && !saving && setModal(null)}
-      >
-        <DialogContent className="workbench-dialog">
-          <DialogHeader>
-            <DialogTitle>
-              {modal === "edit" ? "编辑充电桩" : `移除 ${pile.name}？`}
-            </DialogTitle>
-            <DialogDescription>
-              {modal === "edit"
-                ? "名称与位置备注只影响你的常用列表。"
-                : "移除后关联提醒会结束，不会操作现场设备。"}
-            </DialogDescription>
-          </DialogHeader>
-          {modal === "edit" ? (
-            <form onSubmit={save}>
-              <FieldGroup>
-                <Field>
-                  <FieldLabel htmlFor="wb-pile-name">名称</FieldLabel>
-                  <Input
-                    id="wb-pile-name"
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    maxLength={40}
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="wb-pile-address">位置备注</FieldLabel>
-                  <Input
-                    id="wb-pile-address"
-                    value={address}
-                    onChange={(event) => setAddress(event.target.value)}
-                    maxLength={80}
-                  />
-                </Field>
-                {formError && (
-                  <p role="alert" className="wb-form-error">
-                    {formError}
-                  </p>
-                )}
-                <DialogFooter>
-                  <WorkbenchButton
-                    type="button"
-                    variant="outline"
-                    disabled={saving}
-                    onClick={() => setModal(null)}
-                  >
-                    取消
-                  </WorkbenchButton>
-                  <WorkbenchButton
-                    type="submit"
-                    busy={saving}
-                    disabled={!online}
-                  >
-                    保存更改
-                  </WorkbenchButton>
-                </DialogFooter>
-              </FieldGroup>
-            </form>
-          ) : (
-            <>
-              {formError && (
-                <p role="alert" className="wb-form-error">
-                  {formError}
-                </p>
-              )}
-              <DialogFooter>
-                <WorkbenchButton
-                  variant="outline"
-                  disabled={saving}
-                  onClick={() => setModal(null)}
-                >
-                  取消
-                </WorkbenchButton>
-                <WorkbenchButton
-                  variant="destructive"
-                  busy={saving}
-                  disabled={!online}
-                  onClick={() => void remove()}
-                >
-                  确认移除
-                </WorkbenchButton>
-              </DialogFooter>
-            </>
-          )}
-        </DialogContent>
-      </Dialog>
+      {modal !== null && (
+        <LazyPileModalDialog
+          modal={modal}
+          pileName={pile.name}
+          name={name}
+          address={address}
+          formError={formError}
+          saving={saving}
+          online={online}
+          onClose={() => setModal(null)}
+          onNameChange={setName}
+          onAddressChange={setAddress}
+          onSave={save}
+          onRemove={() => void remove()}
+        />
+      )}
     </div>
   )
 }

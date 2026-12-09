@@ -48,6 +48,12 @@ func WithCacheHeaders(next http.Handler) http.Handler {
 		case strings.HasPrefix(r.URL.Path, "/_next/static/"):
 			// 文件名带内容 hash，内容变了必然换名，可以永久缓存。
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		case r.URL.Path == "/favicon.ico":
+			if r.URL.RawQuery != "" {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else {
+				w.Header().Set("Cache-Control", "public, max-age=86400")
+			}
 		default:
 			// 页面是静态导出内容，可以进入共享缓存，但每次使用前必须重新
 			// 验证；no-transform 同时禁止 Cloudflare 在 HTML 中自动注入 RUM。
@@ -77,7 +83,7 @@ func WithCompression(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		w.Header().Add("Vary", "Accept-Encoding")
+		addVaryHeader(w.Header(), "Accept-Encoding")
 		compressor := &gzipResponseWriter{ResponseWriter: w}
 		defer compressor.Close()
 		next.ServeHTTP(compressor, r)
@@ -173,10 +179,25 @@ func isCompressibleType(contentType string) bool {
 	return false
 }
 
+func addVaryHeader(header http.Header, token string) {
+	for _, existing := range header.Values("Vary") {
+		for _, part := range strings.Split(existing, ",") {
+			if strings.EqualFold(strings.TrimSpace(part), token) {
+				return
+			}
+		}
+	}
+	header.Add("Vary", token)
+}
+
 func acceptsGzip(header string) bool {
+	return acceptsEncoding(header, "gzip")
+}
+
+func acceptsEncoding(header, encoding string) bool {
 	for _, part := range strings.Split(header, ",") {
 		name, params, _ := strings.Cut(strings.TrimSpace(part), ";")
-		if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
+		if !strings.EqualFold(strings.TrimSpace(name), encoding) {
 			continue
 		}
 		return qualityValue(params) > 0

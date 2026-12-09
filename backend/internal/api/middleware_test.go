@@ -116,10 +116,12 @@ func TestAcceptsGzipHonoursQualityValues(t *testing.T) {
 func TestCacheHeadersSeparateHashedAssetsFromHTMLAndAPI(t *testing.T) {
 	handler := WithCacheHeaders(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	cases := map[string]string{
-		"/_next/static/chunks/app.js": "public, max-age=31536000, immutable",
-		"/dashboard/index.html":       "public, no-cache, no-transform",
-		"/":                           "public, no-cache, no-transform",
-		"/api/piles":                  "no-store",
+		"/_next/static/chunks/app.js":        "public, max-age=31536000, immutable",
+		"/favicon.ico?603d046c9a6fdfbb":      "public, max-age=31536000, immutable",
+		"/favicon.ico":                       "public, max-age=86400",
+		"/dashboard/index.html":              "public, no-cache, no-transform",
+		"/":                                  "public, no-cache, no-transform",
+		"/api/piles":                         "no-store",
 	}
 	for path, want := range cases {
 		recorder := httptest.NewRecorder()
@@ -359,5 +361,105 @@ func TestStaticHandlerNotFoundRoutesAndCacheHeaders(t *testing.T) {
 		if assetRec.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("GET %s Cache-Control=%q, want no-store", target, assetRec.Header().Get("Cache-Control"))
 		}
+	}
+}
+
+func TestStaticHandlerServesPrecompressedBrotliAndGzipAndPreloadLink(t *testing.T) {
+	dir := t.TempDir()
+	jsDir := filepath.Join(dir, "_next", "static", "chunks")
+	if err := os.MkdirAll(jsDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	jsPath := filepath.Join(jsDir, "app.js")
+	jsRaw := []byte(strings.Repeat("console.log('charge');", 100))
+	jsBr := []byte("fake-brotli-stream")
+	jsGz := gzipBytes(jsRaw)
+	if err := os.WriteFile(jsPath, jsRaw, 0o644); err != nil {
+		t.Fatalf("write js: %v", err)
+	}
+	if err := os.WriteFile(jsPath+".br", jsBr, 0o644); err != nil {
+		t.Fatalf("write js.br: %v", err)
+	}
+	if err := os.WriteFile(jsPath+".gz", jsGz, 0o644); err != nil {
+		t.Fatalf("write js.gz: %v", err)
+	}
+
+	htmlPath := filepath.Join(dir, "index.html")
+	htmlRaw := []byte(`<html><head><link rel="stylesheet" href="/_next/static/css/app.css"/></head><body>` + strings.Repeat("<p>charge console</p>", 60) + `</body></html>`)
+	htmlBr := []byte("fake-html-br")
+	if err := os.WriteFile(htmlPath, htmlRaw, 0o644); err != nil {
+		t.Fatalf("write html: %v", err)
+	}
+	if err := os.WriteFile(htmlPath+".br", htmlBr, 0o644); err != nil {
+		t.Fatalf("write html.br: %v", err)
+	}
+
+	handler := WithCacheHeaders(WithCompression(StaticHandler(dir)))
+
+	// Client accepting br gets pre-compressed .br with original Content-Type and Content-Length preserved.
+	reqBr := httptest.NewRequest(http.MethodGet, "/_next/static/chunks/app.js", nil)
+	reqBr.Header.Set("Accept-Encoding", "gzip, deflate, br")
+	recBr := httptest.NewRecorder()
+	handler.ServeHTTP(recBr, reqBr)
+	if recBr.Code != http.StatusOK || recBr.Header().Get("Content-Encoding") != "br" {
+		t.Fatalf("br JS: status=%d encoding=%q", recBr.Code, recBr.Header().Get("Content-Encoding"))
+	}
+	if !strings.HasPrefix(recBr.Header().Get("Content-Type"), "application/javascript") {
+		t.Fatalf("br JS Content-Type=%q", recBr.Header().Get("Content-Type"))
+	}
+	if recBr.Body.String() != string(jsBr) {
+		t.Fatalf("br JS body mismatch: got %q", recBr.Body.String())
+	}
+	if recBr.Header().Get("Content-Length") == "" {
+		t.Fatalf("expected Content-Length preserved for pre-compressed .br response")
+	}
+
+	// Client accepting only gzip gets pre-compressed .gz without double compression.
+	reqGz := httptest.NewRequest(http.MethodGet, "/_next/static/chunks/app.js", nil)
+	reqGz.Header.Set("Accept-Encoding", "gzip")
+	recGz := httptest.NewRecorder()
+	handler.ServeHTTP(recGz, reqGz)
+	if recGz.Code != http.StatusOK || recGz.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("gz JS: status=%d encoding=%q", recGz.Code, recGz.Header().Get("Content-Encoding"))
+	}
+	zr, err := gzip.NewReader(recGz.Body)
+	if err != nil {
+		t.Fatalf("gzip.NewReader: %v", err)
+	}
+	decoded, err := io.ReadAll(zr)
+	if err != nil || string(decoded) != string(jsRaw) {
+		t.Fatalf("gz JS decoded mismatch: err=%v len=%d", err, len(decoded))
+	}
+
+	// HTML returns Link preload header and serves pre-compressed .br / in-memory .gz cleanly.
+	reqHTMLBr := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqHTMLBr.Header.Set("Accept-Encoding", "br, gzip")
+	recHTMLBr := httptest.NewRecorder()
+	handler.ServeHTTP(recHTMLBr, reqHTMLBr)
+	if recHTMLBr.Code != http.StatusOK || recHTMLBr.Header().Get("Content-Encoding") != "br" {
+		t.Fatalf("br HTML: status=%d encoding=%q", recHTMLBr.Code, recHTMLBr.Header().Get("Content-Encoding"))
+	}
+	if gotLink := recHTMLBr.Header().Get("Link"); gotLink != "</_next/static/css/app.css>; rel=preload; as=style" {
+		t.Fatalf("HTML Link header = %q", gotLink)
+	}
+	if recHTMLBr.Body.String() != string(htmlBr) {
+		t.Fatalf("br HTML body mismatch")
+	}
+
+	// HTML gzip fallback (when no .gz file on disk) uses in-memory cached gzip.
+	reqHTMLGz := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqHTMLGz.Header.Set("Accept-Encoding", "gzip")
+	recHTMLGz := httptest.NewRecorder()
+	handler.ServeHTTP(recHTMLGz, reqHTMLGz)
+	if recHTMLGz.Code != http.StatusOK || recHTMLGz.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("gz HTML: status=%d encoding=%q", recHTMLGz.Code, recHTMLGz.Header().Get("Content-Encoding"))
+	}
+	hzr, err := gzip.NewReader(recHTMLGz.Body)
+	if err != nil {
+		t.Fatalf("html gzip.NewReader: %v", err)
+	}
+	hDecoded, err := io.ReadAll(hzr)
+	if err != nil || string(hDecoded) != string(htmlRaw) {
+		t.Fatalf("gz HTML decoded mismatch: err=%v", err)
 	}
 }

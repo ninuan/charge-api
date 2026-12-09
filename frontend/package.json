@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "build:static": "next build && rsync -a --delete out/ dist/",
+    "build:static": "next build && rsync -a --delete out/ dist/ && node scripts/precompress.mjs",
     "check:api": "openapi-typescript ../docs/openapi/charge-console-v1.5.5.yaml -o lib/api/generated.ts --root-types --root-types-no-schema-prefix --alphabetize --check",
     "start": "next start",
     "test": "vitest run",

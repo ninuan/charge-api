@@ -1,12 +1,12 @@
 "use client"
 
+import "@/app/workbench.css"
+
 import {
   ActivityIcon,
   ArrowLeftIcon,
-  ArrowRightIcon,
   BellIcon,
   BellRingIcon,
-  ChevronRightIcon,
   ClipboardListIcon,
   CommandIcon,
   InboxIcon,
@@ -22,6 +22,7 @@ import {
   WifiOffIcon,
   type LucideIcon,
 } from "lucide-react"
+import dynamic from "next/dynamic"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
@@ -36,26 +37,24 @@ import {
 import { GlobalFeedbackBanner } from "@/components/global-feedback-banner"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import {
-  Sheet,
-  SheetContent,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet"
-import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Brand } from "@/components/workbench/brand"
 import { PulseDot, WorkbenchButton } from "@/components/workbench/surfaces"
 import { useAuth } from "@/lib/auth-context"
 import { useOnline } from "@/lib/browser-state"
 import { sessionExpiredEvent } from "@/lib/http"
+
+const LazyMobileDrawer = dynamic(
+  () =>
+    import("./app-shell-overlays").then((m) => m.AppShellMobileDrawer),
+  { ssr: false }
+)
+
+const LazyCommandDialog = dynamic(
+  () =>
+    import("./app-shell-overlays").then((m) => m.AppShellCommandDialog),
+  { ssr: false }
+)
 
 const AppShellMenuContext = createContext<() => void>(() => {})
 export function useCloseAppShellMenu() {
@@ -127,11 +126,25 @@ export function AppShell({
   const { currentUser, isAdmin, ready, clearSession } = useAuth()
   const online = useOnline()
   const [menuOpen, setMenuOpen] = useState(false)
+  const [drawerMounted, setDrawerMounted] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
+  const [searchMounted, setSearchMounted] = useState(false)
   const [query, setQuery] = useState("")
   const [searchIndex, setSearchIndex] = useState(0)
   const searchRef = useRef<HTMLInputElement>(null)
   const closeMenu = useCallback(() => setMenuOpen(false), [])
+  const openMenu = useCallback(() => {
+    setDrawerMounted(true)
+    setMenuOpen(true)
+  }, [])
+  const toggleSearch = useCallback(() => {
+    setSearchMounted(true)
+    setSearchOpen((value) => !value)
+  }, [])
+  const openSearch = useCallback(() => {
+    setSearchMounted(true)
+    setSearchOpen(true)
+  }, [])
 
   useEffect(() => {
     const media = window.matchMedia?.("(min-width: 768px)")
@@ -301,12 +314,12 @@ export function AppShell({
     const handler = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault()
-        setSearchOpen((value) => !value)
+        toggleSearch()
       }
     }
     window.addEventListener("keydown", handler)
     return () => window.removeEventListener("keydown", handler)
-  }, [])
+  }, [toggleSearch])
 
   const renderDrawerLinks = (items: NavItem[]) =>
     items.map(({ id, href, label, icon: Icon, count }) => (
@@ -372,47 +385,29 @@ export function AppShell({
             <div className="wb-header-inner">
               <div className="wb-header-left">
                 <div className="wb-mobile-menu-trigger">
-                  <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
-                    <SheetTrigger
-                      render={
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          className="wb-header-icon-btn"
-                          aria-label="打开菜单"
-                        />
-                      }
-                    >
-                      <MenuIcon size={17} strokeWidth={1.75} />
-                    </SheetTrigger>
-                    <SheetContent
-                      side="left"
-                      className="wb-theme workbench-drawer overflow-y-auto"
-                    >
-                      <div className="wb-drawer-header">
-                        <SheetTitle>账户与操作</SheetTitle>
-                      </div>
-                      <nav aria-label="移动导航" className="wb-drawer-nav">
-                        {renderDrawerLinks(primary)}
-                        <div className="wb-nav-group-label wb-nav-second">
-                          {isAdmin ? "系统管理" : "偏好与连接"}
-                        </div>
-                        {renderDrawerLinks(secondary)}
-                      </nav>
-                      <div className="wb-menu-account">
-                        {ready && (
-                          <p>
-                            {currentUser?.username} ·{" "}
-                            {isAdmin ? "管理员" : "普通用户"}
-                          </p>
-                        )}
-                        <Link href="/account?tab=security" onClick={closeMenu}>
-                          账户安全
-                          <ChevronRightIcon size={14} />
-                        </Link>
-                      </div>
-                    </SheetContent>
-                  </Sheet>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="wb-header-icon-btn"
+                    aria-label="打开菜单"
+                    aria-expanded={menuOpen}
+                    onClick={openMenu}
+                  >
+                    <MenuIcon size={17} strokeWidth={1.75} />
+                  </Button>
+                  {drawerMounted && (
+                    <LazyMobileDrawer
+                      open={menuOpen}
+                      onOpenChange={setMenuOpen}
+                      isAdmin={isAdmin}
+                      ready={ready}
+                      username={currentUser?.username}
+                      primaryLinks={renderDrawerLinks(primary)}
+                      secondaryLinks={renderDrawerLinks(secondary)}
+                      onCloseMenu={closeMenu}
+                    />
+                  )}
                 </div>
 
                 <Link
@@ -508,7 +503,7 @@ export function AppShell({
                 type="button"
                 className="wb-global-search"
                 aria-label="打开快速搜索"
-                onClick={() => setSearchOpen(true)}
+                onClick={openSearch}
               >
                 <SearchIcon size={14} strokeWidth={1.75} aria-hidden="true" />
                 <span>
@@ -658,92 +653,20 @@ export function AppShell({
         </div>
 
         {/* COMMAND PALETTE (⌘K) */}
-        <Dialog open={searchOpen} onOpenChange={setSearchOpen}>
-          <DialogContent
-            className="wb-theme wb-dialog wb-dialog-wide wb-search-dialog"
-            initialFocus={searchRef}
-          >
-            <DialogHeader className="wb-dialog-header">
-              <DialogTitle className="wb-dialog-title">快速定位</DialogTitle>
-              <DialogDescription className="wb-dialog-description">
-                {isAdmin ? "搜索用户或页面。" : "搜索充电桩名称、桩号或页面。"}
-              </DialogDescription>
-            </DialogHeader>
-            <div className="wb-command">
-              <div className="wb-command-input">
-                <SearchIcon size={16} />
-                <Input
-                  ref={searchRef}
-                  className="wb-input"
-                  aria-label="快速搜索"
-                  placeholder={
-                    isAdmin ? "输入用户名或页面…" : "输入名称、桩号或页面…"
-                  }
-                  value={query}
-                  onChange={(event) => {
-                    setQuery(event.target.value)
-                    setSearchIndex(0)
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "ArrowDown") {
-                      event.preventDefault()
-                      const next = Math.max(
-                        0,
-                        Math.min(searchIndex + 1, results.length - 1)
-                      )
-                      setSearchIndex(next)
-                      event.currentTarget
-                        .closest(".wb-command")
-                        ?.querySelectorAll(".wb-command-results > button")
-                        [next]?.scrollIntoView({ block: "nearest" })
-                    } else if (event.key === "ArrowUp") {
-                      event.preventDefault()
-                      const next = Math.max(0, searchIndex - 1)
-                      setSearchIndex(next)
-                      event.currentTarget
-                        .closest(".wb-command")
-                        ?.querySelectorAll(".wb-command-results > button")
-                        [next]?.scrollIntoView({ block: "nearest" })
-                    } else if (event.key === "Enter" && results[searchIndex]) {
-                      if (event.nativeEvent.isComposing) return
-                      event.preventDefault()
-                      choose(results[searchIndex])
-                    }
-                  }}
-                />
-              </div>
-              <div className="wb-command-results">
-                {results.length ? (
-                  results.map((item, index) => (
-                    <button
-                      key={item.href}
-                      className={
-                        index === searchIndex ? "wb-command-active" : ""
-                      }
-                      onClick={() => choose(item)}
-                      onFocus={() => setSearchIndex(index)}
-                    >
-                      <span>
-                        {item.title}
-                        <small>{item.description}</small>
-                      </span>
-                      <ArrowRightIcon size={14} />
-                    </button>
-                  ))
-                ) : (
-                  <p className="wb-search-empty">
-                    没有找到结果，换个关键词试试。
-                  </p>
-                )}
-              </div>
-              <div className="wb-command-footer">
-                <span>↑ ↓ 选择</span>
-                <span>Enter 打开</span>
-                <span>Esc 关闭</span>
-              </div>
-            </div>
-          </DialogContent>
-        </Dialog>
+        {searchMounted && (
+          <LazyCommandDialog
+            open={searchOpen}
+            onOpenChange={setSearchOpen}
+            isAdmin={isAdmin}
+            query={query}
+            onQueryChange={setQuery}
+            searchIndex={searchIndex}
+            onSearchIndexChange={setSearchIndex}
+            results={results}
+            searchRef={searchRef}
+            onChoose={choose}
+          />
+        )}
       </div>
     </AppShellMenuContext.Provider>
   )

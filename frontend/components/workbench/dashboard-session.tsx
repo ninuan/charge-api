@@ -14,6 +14,7 @@ import { useRouter } from "next/navigation"
 import { AppShell } from "@/components/app-shell"
 import { WorkbenchError, WorkbenchLoading } from "./surfaces"
 import { useAuth } from "@/lib/auth-context"
+import { prefetchAnnouncementSummary } from "@/lib/announcements"
 import { useDashboard } from "@/lib/dashboard-context"
 import { useWatch } from "@/lib/watch-context"
 import { useNotifications } from "@/lib/notification-context"
@@ -47,14 +48,19 @@ export function DashboardSession({ children }: { children: ReactNode }) {
     setInitialLoading(true)
     setError(null)
     try {
-      // Cold page loads to /dashboard/ issue /api/auth/me and /api/piles in
-      // parallel to avoid a 2-RTT waterfall; known admin sessions skip the user
-      // snapshot request completely.
+      // Cold page loads to /dashboard/ issue /api/auth/me, /api/piles, and
+      // auxiliary summary requests in parallel to collapse multi-RTT startup
+      // waterfalls; known admin sessions skip user requests completely.
       const userPromise = currentUser ? Promise.resolve(currentUser) : fetchMe()
-      const snapshotPending =
-        currentUser?.role === "admin"
-          ? null
-          : Promise.allSettled([fetchSnapshot()])
+      const speculativeUserLoad = currentUser?.role !== "admin"
+      const snapshotPending = speculativeUserLoad
+        ? Promise.allSettled([fetchSnapshot()])
+        : null
+      if (speculativeUserLoad) {
+        void loadWatch().catch(() => undefined)
+        void loadNotifications().catch(() => undefined)
+        prefetchAnnouncementSummary()
+      }
       const user = await userPromise
       if (current !== version.current) return
       if (!user) {
@@ -66,12 +72,15 @@ export function DashboardSession({ children }: { children: ReactNode }) {
         return
       }
       setAuthorized(true)
+      connectStream()
       // Auxiliary panels own their loading/error states; they must not hold
       // the pile workspace or its stream behind a slow notification request.
       const resolvedSnapshotPending =
         snapshotPending ?? Promise.allSettled([fetchSnapshot()])
-      void loadWatch().catch(() => undefined)
-      void loadNotifications().catch(() => undefined)
+      if (!speculativeUserLoad) {
+        void loadWatch().catch(() => undefined)
+        void loadNotifications().catch(() => undefined)
+      }
       const [snapshotResult] = await resolvedSnapshotPending
       if (current !== version.current) return
       if (snapshotResult.status === "rejected")
@@ -80,7 +89,6 @@ export function DashboardSession({ children }: { children: ReactNode }) {
             ? snapshotResult.reason.message
             : "暂时无法读取充电桩。"
         )
-      connectStream()
     } catch (reason) {
       if (current === version.current)
         setError(

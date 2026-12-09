@@ -165,18 +165,36 @@ sudo systemctl enable --now charge-api
 
 ### 5. 配置反向代理
 
-Nginx 最小示例：
+Nginx 推荐示例（启用上游长连接、静态指纹资源直出与预压缩）：
 
 ```nginx
+upstream charge_backend {
+    server 127.0.0.1:8080;
+    keepalive 32;
+}
+
 server {
     listen 443 ssl http2;
     server_name charge.example.com;
 
     # 在此配置 ssl_certificate 与 ssl_certificate_key
 
+    # 构建产物自带 .gz / .br 预压缩文件，指纹资源直接由 Nginx 零拷贝输出
+    location /_next/static/ {
+        alias /opt/charge-api/frontend/dist/_next/static/;
+        sendfile on;
+        gzip_static on;
+        # 如已安装 nginx-module-brotli，可同时开启：
+        # brotli_static on;
+        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        access_log off;
+    }
+
     location / {
-        proxy_pass http://127.0.0.1:8080;
+        proxy_pass http://charge_backend;
         proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
@@ -184,8 +202,9 @@ server {
     }
 
     location /api/stream {
-        proxy_pass http://127.0.0.1:8080;
+        proxy_pass http://charge_backend;
         proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;

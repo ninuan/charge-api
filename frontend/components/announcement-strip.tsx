@@ -9,6 +9,7 @@ import { updatePageQuery } from "@/lib/workbench"
 import {
   announcementRequest,
   announcementDate,
+  consumePrefetchedAnnouncementSummary,
   type AnnouncementSummary,
 } from "@/lib/announcements"
 import { WorkbenchButton } from "@/components/workbench/surfaces"
@@ -45,10 +46,16 @@ function UserAnnouncements() {
     operation.current = controller
     last.current = Date.now()
     try {
-      const data = await announcementRequest<AnnouncementSummary>(
-        "/api/announcements/summary",
-        { signal: controller.signal }
-      )
+      const prefetched =
+        force && typeof consumePrefetchedAnnouncementSummary === "function"
+          ? consumePrefetchedAnnouncementSummary()
+          : null
+      const data = prefetched
+        ? await prefetched
+        : await announcementRequest<AnnouncementSummary>(
+            "/api/announcements/summary",
+            { signal: controller.signal }
+          )
       if (!controller.signal.aborted) {
         boundary.current = data.nextBoundary
           ? Date.now() +

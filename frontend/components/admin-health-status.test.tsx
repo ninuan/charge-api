@@ -27,7 +27,7 @@ describe("AdminHealthStatus", () => {
     await user.click(trigger)
 
     expect(
-      screen.getByRole("heading", { name: "服务健康" })
+      await screen.findByRole("heading", { name: "服务健康" })
     ).toBeInTheDocument()
     expect(screen.getByText("扫码服务连接异常")).toBeInTheDocument()
     expect(screen.getByText("异常")).toBeInTheDocument()

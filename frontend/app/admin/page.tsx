@@ -4,19 +4,9 @@ import { PlusIcon, RefreshCwIcon } from "lucide-react"
 import dynamic from "next/dynamic"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
-import { Suspense, useCallback, useEffect, useState } from "react"
+import { Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { AppShell, type WorkbenchSection } from "@/components/app-shell"
 import { AdminHealthStatus } from "@/components/admin-health-status"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field"
-import { Input } from "@/components/ui/input"
 import { useAuth } from "@/lib/auth-context"
 import { useOnline } from "@/lib/browser-state"
 import { adminApi } from "@/lib/admin-api"
@@ -34,6 +24,13 @@ const Announcements = dynamic(
   () =>
     import("@/components/admin-announcements").then(
       (m) => m.AdminAnnouncements
+    ),
+  { ssr: false }
+)
+const CreateUserDialog = dynamic(
+  () =>
+    import("@/components/workbench/admin-create-user-dialog").then(
+      (m) => m.AdminCreateUserDialog
     ),
   { ssr: false }
 )
@@ -181,6 +178,7 @@ function AdminContent() {
   const [healthError, setHealthError] = useState("")
   const [revision, setRevision] = useState(0)
   const [createOpen, setCreateOpen] = useState(false)
+  const [createMounted, setCreateMounted] = useState(false)
   const [pending, setPending] = useState(false)
   const [formError, setFormError] = useState("")
   const [form, setForm] = useState({
@@ -188,17 +186,52 @@ function AdminContent() {
     password: "",
     role: "user" as UserRole,
   })
+  const prefetchedHealthRef = useRef<Promise<AdminHealth> | null>(null)
+  const prefetchedOverviewRef = useRef<{
+    range: AdminTrendRange
+    stats: Promise<AdminStats>
+    trends: Promise<AdminTrendsResponse>
+  } | null>(null)
+
   const authorize = useCallback(async () => {
     try {
+      // Cold load to /admin/: start health & default overview data + chunk
+      // preload in parallel with /api/auth/me to eliminate 2-3 RTT waterfalls.
+      if (!currentUser && !prefetchedHealthRef.current) {
+        const healthPromise = adminApi.health()
+        void healthPromise.catch(() => undefined)
+        prefetchedHealthRef.current = healthPromise
+        if (tab === "overview") {
+          void import("@/components/admin-overview")
+          const statsPromise = adminApi.stats()
+          const trendsPromise = adminApi.trends(range)
+          void statsPromise.catch(() => undefined)
+          void trendsPromise.catch(() => undefined)
+          prefetchedOverviewRef.current = {
+            range,
+            stats: statsPromise,
+            trends: trendsPromise,
+          }
+        }
+      }
       const user = currentUser ?? (await fetchMe())
-      if (!user) router.replace("/login")
-      else if (user.role !== "admin") router.replace("/dashboard")
+      if (!user) {
+        prefetchedHealthRef.current = null
+        prefetchedOverviewRef.current = null
+        router.replace("/login")
+      } else if (user.role !== "admin") {
+        prefetchedHealthRef.current = null
+        prefetchedOverviewRef.current = null
+        router.replace("/dashboard")
+      }
     } catch (reason) {
+      prefetchedHealthRef.current = null
+      prefetchedOverviewRef.current = null
       setAuthError(
         reason instanceof Error ? reason.message : "暂时无法验证登录状态。"
       )
     }
-  }, [currentUser, fetchMe, router])
+  }, [currentUser, fetchMe, range, router, tab])
   useEffect(() => {
     let active = true
     queueMicrotask(() => {
@@ -211,8 +244,12 @@ function AdminContent() {
   useEffect(() => {
     if (currentUser?.role !== "admin") return
     let active = true
-    adminApi
-      .health()
+    const healthPromise =
+      revision === 0 && prefetchedHealthRef.current
+        ? prefetchedHealthRef.current
+        : adminApi.health()
+    prefetchedHealthRef.current = null
+    healthPromise
       .then((value) => {
         if (active) {
           setHealth(value)
@@ -285,6 +322,7 @@ function AdminContent() {
               disabled={!online}
               onClick={() => {
                 setFormError("")
+                setCreateMounted(true)
                 setCreateOpen(true)
               }}
             >
@@ -336,7 +374,20 @@ function AdminContent() {
         )}
         <div key={`${tab}-${revision}`}>
           {tab === "overview" ? (
-            <OverviewData range={range} onUser={openUser} />
+            <OverviewData
+              range={range}
+              onUser={openUser}
+              consumePrefetched={
+                revision === 0
+                  ? (requestedRange) => {
+                      const entry = prefetchedOverviewRef.current
+                      if (!entry || entry.range !== requestedRange) return null
+                      prefetchedOverviewRef.current = null
+                      return entry
+                    }
+                  : undefined
+              }
+            />
           ) : tab === "incidents" ? (
             <div className="wb-continuous">
               <AdminIncidents onUser={openUser} />
@@ -359,86 +410,18 @@ function AdminContent() {
             <Audit />
           )}
         </div>
-        <Dialog
-          open={createOpen}
-          onOpenChange={(open) => !pending && setCreateOpen(open)}
-        >
-          <DialogContent className="workbench-dialog">
-            <DialogHeader>
-              <DialogTitle>创建用户</DialogTitle>
-              <DialogDescription>
-                每个账户独立保存设备和凭据。管理员可以维护其他账户与系统策略。
-              </DialogDescription>
-            </DialogHeader>
-            <form onSubmit={create}>
-              <FieldGroup>
-                <Field>
-                  <FieldLabel htmlFor="new-username">用户名</FieldLabel>
-                  <Input
-                    id="new-username"
-                    required
-                    autoComplete="off"
-                    minLength={3}
-                    value={form.username}
-                    onChange={(event) =>
-                      setForm({ ...form, username: event.target.value })
-                    }
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="new-password">初始密码</FieldLabel>
-                  <Input
-                    id="new-password"
-                    type="password"
-                    autoComplete="new-password"
-                    required
-                    minLength={8}
-                    value={form.password}
-                    onChange={(event) =>
-                      setForm({ ...form, password: event.target.value })
-                    }
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="new-role">账户角色</FieldLabel>
-                  <select
-                    id="new-role"
-                    className="wb-input"
-                    value={form.role}
-                    onChange={(event) =>
-                      setForm({ ...form, role: event.target.value as UserRole })
-                    }
-                  >
-                    <option value="user">普通用户</option>
-                    <option value="admin">管理员</option>
-                  </select>
-                </Field>
-                {formError && (
-                  <p className="wb-form-error" role="alert">
-                    {formError}
-                  </p>
-                )}
-                <DialogFooter>
-                  <WorkbenchButton
-                    type="button"
-                    variant="outline"
-                    disabled={pending}
-                    onClick={() => setCreateOpen(false)}
-                  >
-                    取消
-                  </WorkbenchButton>
-                  <WorkbenchButton
-                    type="submit"
-                    busy={pending}
-                    disabled={!online}
-                  >
-                    确认创建
-                  </WorkbenchButton>
-                </DialogFooter>
-              </FieldGroup>
-            </form>
-          </DialogContent>
-        </Dialog>
+        {createMounted && (
+          <CreateUserDialog
+            open={createOpen}
+            pending={pending}
+            online={online}
+            form={form}
+            formError={formError}
+            onOpenChange={setCreateOpen}
+            onFormChange={setForm}
+            onSubmit={create}
+          />
+        )}
       </div>
     </AppShell>
   )
@@ -447,19 +430,47 @@ function AdminContent() {
 function OverviewData({
   range,
   onUser,
+  consumePrefetched,
 }: {
   range: AdminTrendRange
   onUser: (id: string) => void
+  consumePrefetched?: (
+    range: AdminTrendRange
+  ) => {
+    stats: Promise<AdminStats>
+    trends: Promise<AdminTrendsResponse>
+  } | null
 }) {
   const [stats, setStats] = useState<AdminStats | null>(null),
     [trends, setTrends] = useState<AdminTrendsResponse | null>(null)
   const [error, setError] = useState<string | null>(null),
     [pending, setPending] = useState(true),
     [revision, setRevision] = useState(0)
+  const initialPrefetchRef = useRef<{
+    range: AdminTrendRange
+    stats: Promise<AdminStats> | null
+    trends: Promise<AdminTrendsResponse> | null
+  } | null>(null)
   useEffect(() => {
     let active = true
-    adminApi
-      .stats()
+    if (revision === 0 && !initialPrefetchRef.current && consumePrefetched) {
+      const prefetched = consumePrefetched(range)
+      if (prefetched) {
+        initialPrefetchRef.current = {
+          range,
+          stats: prefetched.stats,
+          trends: prefetched.trends,
+        }
+      }
+    }
+    const statsPromise =
+      revision === 0 && initialPrefetchRef.current?.stats
+        ? initialPrefetchRef.current.stats
+        : adminApi.stats()
+    if (initialPrefetchRef.current) {
+      initialPrefetchRef.current.stats = null
+    }
+    statsPromise
       .then((value) => {
         if (active) setStats(value)
       })
@@ -469,11 +480,19 @@ function OverviewData({
     return () => {
       active = false
     }
-  }, [revision])
+  }, [consumePrefetched, range, revision])
   useEffect(() => {
     let active = true
-    adminApi
-      .trends(range)
+    const trendsPromise =
+      revision === 0 &&
+      initialPrefetchRef.current?.range === range &&
+      initialPrefetchRef.current.trends
+        ? initialPrefetchRef.current.trends
+        : adminApi.trends(range)
+    if (initialPrefetchRef.current?.range === range) {
+      initialPrefetchRef.current.trends = null
+    }
+    trendsPromise
       .then((value) => {
         if (!active) return
         setTrends(value)

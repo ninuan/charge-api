@@ -63,50 +63,102 @@ export function AuthForm({
       loginCaptchaRequired &&
       (config?.loginCaptchaEnabled ?? true))
 
-  const loadCaptcha = useCallback(async (preserveError = false) => {
-    setCaptchaLoading(true)
-    setCaptchaAnswer("")
-    try {
-      const challenge = await requestJSON<{ id: string; image: string }>(
-        "/api/auth/captcha",
-        { cache: "no-store" },
-        "验证码加载失败，请稍后重试。"
-      )
-      setCaptchaId(challenge.id)
-      setCaptchaImage(challenge.image)
-    } catch (reason) {
-      setCaptchaId("")
-      setCaptchaImage("")
-      if (!preserveError) {
-        setError(
-          reason instanceof Error
-            ? reason.message
-            : "验证码加载失败，请稍后重试。"
+  const loadCaptcha = useCallback(
+    async (preserveError = false, signal?: AbortSignal) => {
+      setCaptchaLoading(true)
+      setCaptchaAnswer("")
+      try {
+        const challenge = await requestJSON<{ id: string; image: string }>(
+          "/api/auth/captcha",
+          { cache: "no-store", signal },
+          "验证码加载失败，请稍后重试。"
         )
+        if (signal?.aborted) return
+        setCaptchaId(challenge.id)
+        setCaptchaImage(challenge.image)
+      } catch (reason) {
+        if (signal?.aborted) return
+        setCaptchaId("")
+        setCaptchaImage("")
+        if (!preserveError) {
+          setError(
+            reason instanceof Error
+              ? reason.message
+              : "验证码加载失败，请稍后重试。"
+          )
+        }
+      } finally {
+        if (!signal?.aborted) setCaptchaLoading(false)
       }
-    } finally {
-      setCaptchaLoading(false)
-    }
-  }, [])
+    },
+    []
+  )
 
   // 配置加载失败时提交按钮会一直禁用，必须给用户一个重试入口，
   // 所以抽成可重复调用的函数，失败状态与表单校验错误分开展示。
   const loadConfig = useCallback(
-    (signal?: AbortSignal) =>
-      requestJSON<AuthConfig>(
+    (signal?: AbortSignal) => {
+      const configPromise = requestJSON<AuthConfig>(
         "/api/auth/config",
         { cache: "no-store", signal },
         "安全配置加载失败，请稍后重试。"
       )
-        .then((nextConfig) => {
+      // On /register, prefetch captcha in parallel with config to save 1 RTT;
+      // if config later disables register captcha, suppress any prefetched state.
+      const captchaController =
+        mode === "register" ? new AbortController() : null
+      if (captchaController && signal) {
+        signal.addEventListener("abort", () => captchaController.abort(), {
+          once: true,
+        })
+      }
+      const captchaPromise =
+        mode === "register"
+          ? requestJSON<{ id: string; image: string }>(
+              "/api/auth/captcha",
+              { cache: "no-store", signal: captchaController?.signal },
+              "验证码加载失败，请稍后重试。"
+            )
+              .then((challenge) => ({ ok: true as const, challenge }))
+              .catch((reason: unknown) => ({ ok: false as const, reason }))
+          : null
+      if (mode === "register") {
+        setCaptchaLoading(true)
+      }
+      return configPromise
+        .then(async (nextConfig) => {
           if (signal?.aborted) return
           setConfig(nextConfig)
           setConfigError("")
-          if (mode === "register" && nextConfig.registerCaptchaEnabled)
-            void loadCaptcha()
+          if (mode === "register" && captchaPromise) {
+            if (!nextConfig.registerCaptchaEnabled) {
+              captchaController?.abort()
+              setCaptchaId("")
+              setCaptchaImage("")
+              setCaptchaLoading(false)
+              return
+            }
+            const captchaResult = await captchaPromise
+            if (signal?.aborted) return
+            if (captchaResult.ok) {
+              setCaptchaId(captchaResult.challenge.id)
+              setCaptchaImage(captchaResult.challenge.image)
+            } else {
+              setCaptchaId("")
+              setCaptchaImage("")
+              setError(
+                captchaResult.reason instanceof Error
+                  ? captchaResult.reason.message
+                  : "验证码加载失败，请稍后重试。"
+              )
+            }
+            setCaptchaLoading(false)
+          }
         })
         .catch((reason: unknown) => {
+          captchaController?.abort()
           if (signal?.aborted) return
+          setCaptchaLoading(false)
           setConfigError(
             reason instanceof Error
               ? reason.message
@@ -115,8 +167,9 @@ export function AuthForm({
         })
         .finally(() => {
           if (!signal?.aborted) setConfigLoading(false)
-        }),
-    [loadCaptcha, mode]
+        })
+    },
+    [mode]
   )
 
   useEffect(() => {

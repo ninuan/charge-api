@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({ request: vi.fn(), user: { id: "one" } }))
 vi.mock("@/lib/announcements", () => ({
   announcementRequest: mocks.request,
   announcementDate: () => "9/17",
+  consumePrefetchedAnnouncementSummary: () => null,
 }))
 vi.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ currentUser: mocks.user }),
