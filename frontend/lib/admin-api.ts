@@ -44,11 +44,16 @@ function downloadFilename(disposition: string | null, range: AdminTrendRange) {
 }
 
 export const adminApi = {
-  stats: () => request<AdminStats>("/api/admin/stats", {}, "加载运营统计失败"),
-  trends: (range: AdminTrendRange = "24h", timezone = "Asia/Shanghai") =>
+  stats: (options?: { suppressSessionExpired?: boolean }) =>
+    request<AdminStats>("/api/admin/stats", options ?? {}, "加载运营统计失败"),
+  trends: (
+    range: AdminTrendRange = "24h",
+    timezone = "Asia/Shanghai",
+    options?: { suppressSessionExpired?: boolean }
+  ) =>
     request<AdminTrendsResponse>(
       `/api/admin/trends?${new URLSearchParams({ range, timezone })}`,
-      {},
+      options ?? {},
       "加载运营趋势失败"
     ),
   trendsCSV: async (
@@ -86,8 +91,8 @@ export const adminApi = {
       window.clearTimeout(timer)
     }
   },
-  health: () =>
-    request<AdminHealth>("/api/admin/health", {}, "加载系统状态失败"),
+  health: (options?: { suppressSessionExpired?: boolean }) =>
+    request<AdminHealth>("/api/admin/health", options ?? {}, "加载系统状态失败"),
   settings: () =>
     request<RegistrationSettings>(
       "/api/admin/settings",

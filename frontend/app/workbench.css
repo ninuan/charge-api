@@ -1811,18 +1811,6 @@
   padding-right: 0;
 }
 
-.wb-auth-fields [data-slot="input"] {
-  min-height: 42px;
-}
-.wb-auth-fields [data-slot="field-label"] {
-  font-size: 13px;
-}
-.wb-auth-fields form > [data-slot="field-group"] {
-  gap: 20px;
-}
-.wb-auth-fields form [type="submit"] {
-  min-height: 42px;
-}
 .workbench-dialog {
   grid-template-columns: minmax(0, 1fr);
   max-height: calc(100dvh - 32px);
@@ -2050,16 +2038,6 @@ html[data-reduce-motion="true"] *::after {
   .wb-account-page .wb-notification-preferences > [data-slot="alert"],
   .wb-account-page .wb-settings-content > section:not(.wb-quiet-settings) {
     padding: 16px;
-  }
-}
-
-@media (min-width: 768px) {
-  .wb-auth-topline > a {
-    display: none;
-  }
-  .wb-auth-topline {
-    justify-content: flex-end;
-    margin-bottom: 32px;
   }
 }
 
@@ -4457,7 +4435,6 @@ html[data-reduce-motion="true"] *::after {
   .wb-inspector-backdrop,
   .wb-inspector-sheet,
   .wb-port-inspector,
-  .wb-auth-shell-card,
   .wb-pulse-wave {
     animation: none !important;
     transition: none !important;
@@ -4469,7 +4446,6 @@ html[data-reduce-motion="true"] .wb-station-card,
 html[data-reduce-motion="true"] .wb-inspector-backdrop,
 html[data-reduce-motion="true"] .wb-inspector-sheet,
 html[data-reduce-motion="true"] .wb-port-inspector,
-html[data-reduce-motion="true"] .wb-auth-shell-card,
 html[data-reduce-motion="true"] .wb-pulse-wave {
   animation: none !important;
   transition: none !important;

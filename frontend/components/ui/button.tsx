@@ -43,8 +43,10 @@ function Button({
   className,
   variant = "default",
   size = "default",
+  type = "button",
   disabled,
   focusableWhenDisabled = false,
+  "aria-disabled": ariaDisabled,
   onClick,
   onKeyDown,
   ...props
@@ -56,9 +58,11 @@ function Button({
   return (
     <button
       data-slot="button"
+      {...props}
+      type={type}
       className={cn(buttonVariants({ variant, size, className }))}
       disabled={softDisabled ? undefined : disabled}
-      aria-disabled={softDisabled ? true : props["aria-disabled"]}
+      aria-disabled={softDisabled ? true : ariaDisabled}
       data-disabled={disabled ? "" : undefined}
       onClick={(event) => {
         if (softDisabled) {
@@ -74,7 +78,6 @@ function Button({
         }
         onKeyDown?.(event)
       }}
-      {...props}
       data-ui-button=""
       data-ui-size={size}
     />

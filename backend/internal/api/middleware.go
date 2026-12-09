@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -49,7 +50,7 @@ func WithCacheHeaders(next http.Handler) http.Handler {
 			// 文件名带内容 hash，内容变了必然换名，可以永久缓存。
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		case r.URL.Path == "/favicon.ico":
-			if r.URL.RawQuery != "" {
+			if isHexAssetHash(r.URL.RawQuery) {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			} else {
 				w.Header().Set("Cache-Control", "public, max-age=86400")
@@ -190,19 +191,57 @@ func addVaryHeader(header http.Header, token string) {
 	header.Add("Vary", token)
 }
 
-func acceptsGzip(header string) bool {
-	return acceptsEncoding(header, "gzip")
+func isHexAssetHash(query string) bool {
+	if len(query) < 8 || len(query) > 64 {
+		return false
+	}
+	for i := 0; i < len(query); i++ {
+		c := query[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
 }
 
-func acceptsEncoding(header, encoding string) bool {
+func acceptsGzip(header string) bool {
+	return encodingQuality(header, "gzip") > 0
+}
+
+func preferredEncodings(header string) []string {
+	brQ := encodingQuality(header, "br")
+	gzQ := encodingQuality(header, "gzip")
+	switch {
+	case brQ > 0 && gzQ > 0:
+		if gzQ > brQ {
+			return []string{"gzip", "br"}
+		}
+		return []string{"br", "gzip"}
+	case brQ > 0:
+		return []string{"br"}
+	case gzQ > 0:
+		return []string{"gzip"}
+	default:
+		return nil
+	}
+}
+
+func encodingQuality(header, encoding string) float64 {
+	best := -1.0
 	for _, part := range strings.Split(header, ",") {
 		name, params, _ := strings.Cut(strings.TrimSpace(part), ";")
 		if !strings.EqualFold(strings.TrimSpace(name), encoding) {
 			continue
 		}
-		return qualityValue(params) > 0
+		q := qualityValue(params)
+		if q > best {
+			best = q
+		}
 	}
-	return false
+	if best < 0 {
+		return 0
+	}
+	return best
 }
 
 func qualityValue(params string) float64 {
@@ -212,7 +251,7 @@ func qualityValue(params string) float64 {
 			continue
 		}
 		quality, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-		if err != nil {
+		if err != nil || math.IsNaN(quality) || math.IsInf(quality, 0) || quality < 0 || quality > 1 {
 			return 0
 		}
 		return quality

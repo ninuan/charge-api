@@ -2,8 +2,10 @@ import fs from "node:fs"
 import path from "node:path"
 import zlib from "node:zlib"
 
-const distDir = path.resolve(process.cwd(), process.argv[2] || "dist")
+const explicitArg = process.argv[2]
+const distDir = path.resolve(process.cwd(), explicitArg || "dist")
 const minBytes = 512
+const minSavingsBytes = 64
 const compressibleExts = new Set([
   ".js",
   ".css",
@@ -12,9 +14,7 @@ const compressibleExts = new Set([
   ".json",
   ".txt",
   ".xml",
-  ".ico",
 ])
-const textExts = new Set([".js", ".css", ".html", ".svg", ".json", ".txt", ".xml"])
 
 function walk(dir, files = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -28,7 +28,22 @@ function walk(dir, files = []) {
   return files
 }
 
+function removeIfExists(file) {
+  try {
+    fs.unlinkSync(file)
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      return
+    }
+    throw err
+  }
+}
+
 if (!fs.existsSync(distDir)) {
+  if (explicitArg) {
+    console.error(`[precompress] target directory does not exist: ${distDir}`)
+    process.exit(1)
+  }
   process.exit(0)
 }
 
@@ -40,9 +55,18 @@ let gzTotal = 0
 
 for (const file of walk(distDir)) {
   const ext = path.extname(file).toLowerCase()
-  if (!compressibleExts.has(ext)) continue
+  if (ext === ".br" || ext === ".gz") continue
+  if (!compressibleExts.has(ext)) {
+    removeIfExists(`${file}.br`)
+    removeIfExists(`${file}.gz`)
+    continue
+  }
   const stat = fs.statSync(file)
-  if (stat.size < minBytes) continue
+  if (stat.size < minBytes) {
+    removeIfExists(`${file}.br`)
+    removeIfExists(`${file}.gz`)
+    continue
+  }
 
   const content = fs.readFileSync(file)
   rawTotal += content.length
@@ -50,30 +74,30 @@ for (const file of walk(distDir)) {
   const br = zlib.brotliCompressSync(content, {
     params: {
       [zlib.constants.BROTLI_PARAM_QUALITY]: 11,
-      [zlib.constants.BROTLI_PARAM_MODE]: textExts.has(ext)
-        ? zlib.constants.BROTLI_MODE_TEXT
-        : zlib.constants.BROTLI_MODE_GENERIC,
+      [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
       [zlib.constants.BROTLI_PARAM_SIZE_HINT]: content.length,
     },
   })
-  if (br.length < content.length) {
+  if (br.length + minSavingsBytes < content.length) {
     const target = `${file}.br`
     fs.writeFileSync(target, br)
     fs.utimesSync(target, stat.atime, stat.mtime)
     writtenBr += 1
     brTotal += br.length
   } else {
+    removeIfExists(`${file}.br`)
     brTotal += content.length
   }
 
   const gz = zlib.gzipSync(content, { level: 9 })
-  if (gz.length < content.length) {
+  if (gz.length + minSavingsBytes < content.length) {
     const target = `${file}.gz`
     fs.writeFileSync(target, gz)
     fs.utimesSync(target, stat.atime, stat.mtime)
     writtenGz += 1
     gzTotal += gz.length
   } else {
+    removeIfExists(`${file}.gz`)
     gzTotal += content.length
   }
 }

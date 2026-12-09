@@ -25,8 +25,8 @@ export function Providers({ children }: { children: ReactNode }) {
   return (
     <ThemeProvider>
       <MotionPreference />
-      <AuthProvider>{children}</AuthProvider>
       <DeferredToaster />
+      <AuthProvider>{children}</AuthProvider>
     </ThemeProvider>
   )
 }

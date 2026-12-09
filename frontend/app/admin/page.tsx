@@ -198,13 +198,14 @@ function AdminContent() {
       // Cold load to /admin/: start health & default overview data + chunk
       // preload in parallel with /api/auth/me to eliminate 2-3 RTT waterfalls.
       if (!currentUser && !prefetchedHealthRef.current) {
-        const healthPromise = adminApi.health()
+        const preAuth = { suppressSessionExpired: true }
+        const healthPromise = adminApi.health(preAuth)
         void healthPromise.catch(() => undefined)
         prefetchedHealthRef.current = healthPromise
         if (tab === "overview") {
           void import("@/components/admin-overview")
-          const statsPromise = adminApi.stats()
-          const trendsPromise = adminApi.trends(range)
+          const statsPromise = adminApi.stats(preAuth)
+          const trendsPromise = adminApi.trends(range, undefined, preAuth)
           void statsPromise.catch(() => undefined)
           void trendsPromise.catch(() => undefined)
           prefetchedOverviewRef.current = {
@@ -241,27 +242,39 @@ function AdminContent() {
       active = false
     }
   }, [authorize])
+  const consumePrefetchedOverview = useCallback(
+    (requestedRange: AdminTrendRange) => {
+      const entry = prefetchedOverviewRef.current
+      if (!entry || entry.range !== requestedRange) return null
+      prefetchedOverviewRef.current = null
+      return entry
+    },
+    []
+  )
   useEffect(() => {
     if (currentUser?.role !== "admin") return
     let active = true
-    const healthPromise =
-      revision === 0 && prefetchedHealthRef.current
-        ? prefetchedHealthRef.current
-        : adminApi.health()
-    prefetchedHealthRef.current = null
-    healthPromise
-      .then((value) => {
-        if (active) {
-          setHealth(value)
-          setHealthError("")
-        }
-      })
-      .catch((reason) => {
-        if (active)
-          setHealthError(
-            reason instanceof Error ? reason.message : "健康检查暂时不可用。"
-          )
-      })
+    queueMicrotask(() => {
+      if (!active) return
+      const healthPromise =
+        revision === 0 && prefetchedHealthRef.current
+          ? prefetchedHealthRef.current
+          : adminApi.health()
+      prefetchedHealthRef.current = null
+      healthPromise
+        .then((value) => {
+          if (active) {
+            setHealth(value)
+            setHealthError("")
+          }
+        })
+        .catch((reason) => {
+          if (active)
+            setHealthError(
+              reason instanceof Error ? reason.message : "健康检查暂时不可用。"
+            )
+        })
+    })
     return () => {
       active = false
     }
@@ -378,14 +391,7 @@ function AdminContent() {
               range={range}
               onUser={openUser}
               consumePrefetched={
-                revision === 0
-                  ? (requestedRange) => {
-                      const entry = prefetchedOverviewRef.current
-                      if (!entry || entry.range !== requestedRange) return null
-                      prefetchedOverviewRef.current = null
-                      return entry
-                    }
-                  : undefined
+                revision === 0 ? consumePrefetchedOverview : undefined
               }
             />
           ) : tab === "incidents" ? (
@@ -451,66 +457,83 @@ function OverviewData({
     stats: Promise<AdminStats> | null
     trends: Promise<AdminTrendsResponse> | null
   } | null>(null)
+  const initialRangeRef = useRef(range)
   useEffect(() => {
     let active = true
-    if (revision === 0 && !initialPrefetchRef.current && consumePrefetched) {
-      const prefetched = consumePrefetched(range)
-      if (prefetched) {
-        initialPrefetchRef.current = {
-          range,
-          stats: prefetched.stats,
-          trends: prefetched.trends,
+    queueMicrotask(() => {
+      if (!active) return
+      if (revision === 0 && !initialPrefetchRef.current && consumePrefetched) {
+        const prefetched = consumePrefetched(initialRangeRef.current)
+        if (prefetched) {
+          initialPrefetchRef.current = {
+            range: initialRangeRef.current,
+            stats: prefetched.stats,
+            trends: prefetched.trends,
+          }
         }
       }
+      const statsPromise =
+        revision === 0 && initialPrefetchRef.current?.stats
+          ? initialPrefetchRef.current.stats
+          : adminApi.stats()
+      if (initialPrefetchRef.current) {
+        initialPrefetchRef.current.stats = null
+      }
+      statsPromise
+        .then((value) => {
+          if (active) setStats(value)
+        })
+        .catch((reason) => {
+          if (active) notify.error(reason, { title: "运行概览暂时无法读取" })
+        })
+    })
+    return () => {
+      active = false
     }
-    const statsPromise =
-      revision === 0 && initialPrefetchRef.current?.stats
-        ? initialPrefetchRef.current.stats
-        : adminApi.stats()
-    if (initialPrefetchRef.current) {
-      initialPrefetchRef.current.stats = null
-    }
-    statsPromise
-      .then((value) => {
-        if (active) setStats(value)
-      })
-      .catch((reason) => {
-        if (active) notify.error(reason, { title: "运行概览暂时无法读取" })
-      })
+  }, [consumePrefetched, revision])
+  useEffect(() => {
+    let active = true
+    queueMicrotask(() => {
+      if (!active) return
+      if (revision === 0 && !initialPrefetchRef.current && consumePrefetched) {
+        const prefetched = consumePrefetched(range)
+        if (prefetched) {
+          initialPrefetchRef.current = {
+            range,
+            stats: prefetched.stats,
+            trends: prefetched.trends,
+          }
+        }
+      }
+      const trendsPromise =
+        revision === 0 &&
+        initialPrefetchRef.current?.range === range &&
+        initialPrefetchRef.current.trends
+          ? initialPrefetchRef.current.trends
+          : adminApi.trends(range)
+      if (initialPrefetchRef.current?.range === range) {
+        initialPrefetchRef.current.trends = null
+      }
+      trendsPromise
+        .then((value) => {
+          if (!active) return
+          setTrends(value)
+          setError(null)
+        })
+        .catch((reason) => {
+          if (!active) return
+          setError(
+            reason instanceof Error ? reason.message : "趋势暂时无法读取。"
+          )
+        })
+        .finally(() => {
+          if (active) setPending(false)
+        })
+    })
     return () => {
       active = false
     }
   }, [consumePrefetched, range, revision])
-  useEffect(() => {
-    let active = true
-    const trendsPromise =
-      revision === 0 &&
-      initialPrefetchRef.current?.range === range &&
-      initialPrefetchRef.current.trends
-        ? initialPrefetchRef.current.trends
-        : adminApi.trends(range)
-    if (initialPrefetchRef.current?.range === range) {
-      initialPrefetchRef.current.trends = null
-    }
-    trendsPromise
-      .then((value) => {
-        if (!active) return
-        setTrends(value)
-        setError(null)
-      })
-      .catch((reason) => {
-        if (!active) return
-        setError(
-          reason instanceof Error ? reason.message : "趋势暂时无法读取。"
-        )
-      })
-      .finally(() => {
-        if (active) setPending(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [range, revision])
   return (
     <AdminOverview
       stats={stats}

@@ -43,6 +43,21 @@
   flex-shrink: 0;
 }
 
+.wb-auth-centered a {
+  text-decoration: none;
+}
+
+.wb-auth-centered [data-ui-button] {
+  border-radius: 8.5px;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+
+.wb-auth-centered [data-ui-button]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+
 .wb-muted {
   color: var(--wb-muted);
 }
@@ -261,6 +276,32 @@
   justify-content: center;
   height: 30px;
   font-size: 12.5px;
+}
+
+.wb-auth-fields [data-slot="input"] {
+  min-height: 42px;
+}
+
+.wb-auth-fields [data-slot="field-label"] {
+  font-size: 13px;
+}
+
+.wb-auth-fields form > [data-slot="field-group"] {
+  gap: 20px;
+}
+
+.wb-auth-fields form [type="submit"] {
+  min-height: 42px;
+}
+
+@media (min-width: 768px) {
+  .wb-auth-centered .wb-auth-topline > a {
+    display: none;
+  }
+  .wb-auth-centered .wb-auth-topline {
+    justify-content: flex-end;
+    margin-bottom: 32px;
+  }
 }
 
 .wb-auth-security {

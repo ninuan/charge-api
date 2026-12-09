@@ -57,7 +57,9 @@ type DashboardContextValue = {
   streamState: "idle" | "connecting" | "connected" | "error"
   setSnapshot: (snapshot: DashboardSnapshot) => void
   reset: () => void
-  fetchSnapshot: () => Promise<void>
+  fetchSnapshot: (options?: {
+    suppressSessionExpired?: boolean
+  }) => Promise<void>
   addPile: (payload: PilePayload) => Promise<PileCreateResponse>
   deletePile: (id: string) => Promise<void>
   updatePile: (
@@ -159,16 +161,17 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     setSnapshot({ ...initialSnapshot, updatedAt: new Date().toISOString() })
   }, [])
 
-  const fetchSnapshot = useCallback(async () => {
-    const epoch = ++fetchEpochRef.current
-    inFlightFetchCountRef.current += 1
-    setLoading(true)
-    try {
-      const next = await request<DashboardSnapshot>(
-        "/api/piles",
-        {},
-        "暂时无法加载充电桩信息，请稍后重试。"
-      )
+  const fetchSnapshot = useCallback(
+    async (options?: { suppressSessionExpired?: boolean }) => {
+      const epoch = ++fetchEpochRef.current
+      inFlightFetchCountRef.current += 1
+      setLoading(true)
+      try {
+        const next = await request<DashboardSnapshot>(
+          "/api/piles",
+          options ?? {},
+          "暂时无法加载充电桩信息，请稍后重试。"
+        )
       if (epoch !== fetchEpochRef.current) return
       applySnapshot(next)
     } finally {

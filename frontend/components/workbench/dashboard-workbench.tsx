@@ -1583,6 +1583,10 @@ function PileDetail({
   const online = useOnline()
 
   const [modal, setModal] = useState<"edit" | "remove" | null>(null)
+  const [modalMounted, setModalMounted] = useState(false)
+  if (modal !== null && !modalMounted) {
+    setModalMounted(true)
+  }
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState("")
   const [name, setName] = useState(pile.name)
@@ -1889,7 +1893,7 @@ function PileDetail({
         </p>
       </section>
 
-      {modal !== null && (
+      {modalMounted && (
         <LazyPileModalDialog
           modal={modal}
           pileName={pile.name}

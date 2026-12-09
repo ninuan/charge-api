@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react"
 
+import { clearPrefetchedAnnouncementSummary } from "@/lib/announcements"
 import { RequestError, requestEmpty, requestJSON } from "@/lib/http"
 import type { CurrentUser, SessionView } from "@/lib/types"
 
@@ -66,6 +67,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const clearSession = useCallback(() => {
     authEpochRef.current += 1
     inFlightFetchMeRef.current = null
+    clearPrefetchedAnnouncementSummary()
     commitUser(null)
   }, [commitUser])
 
@@ -128,6 +130,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       )
       authEpochRef.current += 1
       inFlightFetchMeRef.current = null
+      clearPrefetchedAnnouncementSummary()
       commitUser(user)
       return user
     },
@@ -159,6 +162,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       )
       authEpochRef.current += 1
       inFlightFetchMeRef.current = null
+      clearPrefetchedAnnouncementSummary()
       commitUser(user)
       return user
     },

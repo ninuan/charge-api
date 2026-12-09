@@ -17,14 +17,22 @@ import { request } from "@/lib/http"
 const jsonHeaders = { "Content-Type": "application/json" }
 
 export const watchApi = {
-  overview: () =>
-    request<WatchOverview>("/api/watch-overview", {}, "加载空闲提醒额度失败"),
-  rules: () =>
-    request<WatchRule[]>("/api/watch-rules", {}, "加载空闲提醒列表失败"),
-  preference: () =>
+  overview: (options?: { suppressSessionExpired?: boolean }) =>
+    request<WatchOverview>(
+      "/api/watch-overview",
+      options ?? {},
+      "加载空闲提醒额度失败"
+    ),
+  rules: (options?: { suppressSessionExpired?: boolean }) =>
+    request<WatchRule[]>(
+      "/api/watch-rules",
+      options ?? {},
+      "加载空闲提醒列表失败"
+    ),
+  preference: (options?: { suppressSessionExpired?: boolean }) =>
     request<NotificationPreference>(
       "/api/notification-preferences",
-      {},
+      options ?? {},
       "加载免打扰设置失败"
     ),
   createRule: (payload: WatchRuleCreateRequest) =>
@@ -55,16 +63,18 @@ export const watchApi = {
     status = "all",
     cursor,
     limit = 20,
+    suppressSessionExpired,
   }: {
     status?: NotificationStatusFilter
     cursor?: string
     limit?: number
+    suppressSessionExpired?: boolean
   } = {}) => {
     const query = new URLSearchParams({ status, limit: String(limit) })
     if (cursor) query.set("cursor", cursor)
     return request<NotificationPage>(
       `/api/notifications?${query}`,
-      {},
+      suppressSessionExpired ? { suppressSessionExpired: true } : {},
       "加载通知失败，请稍后重试"
     )
   },

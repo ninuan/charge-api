@@ -31,7 +31,7 @@ function UserAnnouncements() {
     last = useRef(0),
     boundary = useRef(Number.POSITIVE_INFINITY)
   const open = params.get("announcement")
-  const load = useCallback(async (force = false) => {
+  const load = useCallback(async (force = false, usePrefetch = false) => {
     if (
       !navigator.onLine ||
       (!force && operation.current) ||
@@ -47,7 +47,7 @@ function UserAnnouncements() {
     last.current = Date.now()
     try {
       const prefetched =
-        force && typeof consumePrefetchedAnnouncementSummary === "function"
+        usePrefetch && typeof consumePrefetchedAnnouncementSummary === "function"
           ? consumePrefetchedAnnouncementSummary()
           : null
       const data = prefetched
@@ -76,7 +76,7 @@ function UserAnnouncements() {
   useEffect(() => {
     let cancelled = false
     void Promise.resolve().then(() => {
-      if (!cancelled) void load(true)
+      if (!cancelled) void load(true, true)
     })
     const wake = () => {
       if (document.visibilityState === "visible") void load()

@@ -14,7 +14,10 @@ import { useRouter } from "next/navigation"
 import { AppShell } from "@/components/app-shell"
 import { WorkbenchError, WorkbenchLoading } from "./surfaces"
 import { useAuth } from "@/lib/auth-context"
-import { prefetchAnnouncementSummary } from "@/lib/announcements"
+import {
+  clearPrefetchedAnnouncementSummary,
+  prefetchAnnouncementSummary,
+} from "@/lib/announcements"
 import { useDashboard } from "@/lib/dashboard-context"
 import { useWatch } from "@/lib/watch-context"
 import { useNotifications } from "@/lib/notification-context"
@@ -53,21 +56,26 @@ export function DashboardSession({ children }: { children: ReactNode }) {
       // waterfalls; known admin sessions skip user requests completely.
       const userPromise = currentUser ? Promise.resolve(currentUser) : fetchMe()
       const speculativeUserLoad = currentUser?.role !== "admin"
+      const preAuthOptions = !currentUser
+        ? { suppressSessionExpired: true }
+        : undefined
       const snapshotPending = speculativeUserLoad
-        ? Promise.allSettled([fetchSnapshot()])
+        ? Promise.allSettled([fetchSnapshot(preAuthOptions)])
         : null
       if (speculativeUserLoad) {
-        void loadWatch().catch(() => undefined)
-        void loadNotifications().catch(() => undefined)
+        void loadWatch(preAuthOptions).catch(() => undefined)
+        void loadNotifications(undefined, preAuthOptions).catch(() => undefined)
         prefetchAnnouncementSummary()
       }
       const user = await userPromise
       if (current !== version.current) return
       if (!user) {
+        clearPrefetchedAnnouncementSummary()
         router.replace("/login")
         return
       }
       if (user.role !== "user") {
+        clearPrefetchedAnnouncementSummary()
         router.replace("/admin")
         return
       }

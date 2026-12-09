@@ -18,17 +18,22 @@ type PendingToast = {
 }
 
 let loadedToast: SonnerToast | null = null
-let toastLoader: Promise<SonnerToast> | null = null
+let toastLoader: Promise<SonnerToast | null> | null = null
 let toasterDemandListener: (() => void) | null = null
 let toasterMounted = false
 const pendingToasts: PendingToast[] = []
 
-function loadSonnerToast(): Promise<SonnerToast> {
+function loadSonnerToast(): Promise<SonnerToast | null> {
   if (loadedToast) return Promise.resolve(loadedToast)
-  toastLoader ??= import("sonner").then((mod) => {
-    loadedToast = mod.toast
-    return mod.toast
-  })
+  toastLoader ??= import("sonner")
+    .then((mod) => {
+      loadedToast = mod.toast
+      return mod.toast
+    })
+    .catch(() => {
+      toastLoader = null
+      return null
+    })
   return toastLoader
 }
 
@@ -42,7 +47,7 @@ function flushPendingToasts() {
 
 export function subscribeToasterDemand(listener: () => void) {
   toasterDemandListener = listener
-  if (pendingToasts.length > 0 || loadedToast) {
+  if (pendingToasts.length > 0 || loadedToast || toastLoader) {
     listener()
   }
   return () => {
@@ -52,11 +57,16 @@ export function subscribeToasterDemand(listener: () => void) {
   }
 }
 
-export function markToasterMounted() {
+export function markToasterMounted(sonnerToast?: SonnerToast) {
   toasterMounted = true
-  void loadSonnerToast().then(() => {
-    if (toasterMounted) flushPendingToasts()
-  })
+  if (sonnerToast) {
+    loadedToast = sonnerToast
+    flushPendingToasts()
+  } else {
+    void loadSonnerToast().then((toast) => {
+      if (toasterMounted && toast) flushPendingToasts()
+    })
+  }
   return () => {
     toasterMounted = false
   }
@@ -77,7 +87,7 @@ function dispatchToast(
     return loadedToast[method](title, options)
   }
   void loadSonnerToast().then((toast) => {
-    toast[method](title, options)
+    toast?.[method](title, options)
   })
   return undefined
 }

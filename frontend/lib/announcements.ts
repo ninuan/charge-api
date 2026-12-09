@@ -33,9 +33,17 @@ export function prefetchAnnouncementSummary() {
     "/api/announcements/summary",
     { suppressSessionExpired: true }
   )
-  // Prevent unhandled rejection if the user redirects before AnnouncementStrip mounts.
-  void promise.catch(() => undefined)
   prefetchedSummary = { promise, createdAt: Date.now() }
+  // Prevent unhandled rejection and never cache failed (e.g. 401) prefetches.
+  void promise.catch(() => {
+    if (prefetchedSummary?.promise === promise) {
+      prefetchedSummary = null
+    }
+  })
+}
+
+export function clearPrefetchedAnnouncementSummary() {
+  prefetchedSummary = null
 }
 
 export function consumePrefetchedAnnouncementSummary(): Promise<AnnouncementSummary> | null {

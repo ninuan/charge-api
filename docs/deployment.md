@@ -179,15 +179,19 @@ server {
 
     # 在此配置 ssl_certificate 与 ssl_certificate_key
 
-    # 构建产物自带 .gz / .br 预压缩文件，指纹资源直接由 Nginx 零拷贝输出
+    # 构建产物自带 .gz / .br 预压缩文件，指纹资源直接由 Nginx 零拷贝输出。
+    # 注意：location 内使用 add_header 会覆盖 server 级 add_header，因此需显式保留安全头；
+    # Cache-Control 故意不加 always，确保 404/5xx 不会被缓存为 immutable。
     location /_next/static/ {
         alias /opt/charge-api/frontend/dist/_next/static/;
         sendfile on;
         gzip_static on;
+        gzip_vary on;
         # 如已安装 nginx-module-brotli，可同时开启：
         # brotli_static on;
-        add_header Cache-Control "public, max-age=31536000, immutable" always;
+        add_header Cache-Control "public, max-age=31536000, immutable";
         add_header X-Content-Type-Options "nosniff" always;
+        add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
         access_log off;
     }
 

@@ -37,7 +37,10 @@ type NotificationContextValue = {
   loaded: boolean
   error: string | null
   browserPermission: BrowserPermissionState
-  load: (status?: NotificationStatusFilter) => Promise<void>
+  load: (
+    status?: NotificationStatusFilter,
+    options?: { suppressSessionExpired?: boolean }
+  ) => Promise<void>
   loadMore: () => Promise<void>
   markRead: (notificationId: string) => Promise<void>
   markAllRead: () => Promise<number>
@@ -98,7 +101,10 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const load = useCallback(
-    async (nextStatus: NotificationStatusFilter = statusRef.current) => {
+    async (
+      nextStatus: NotificationStatusFilter = statusRef.current,
+      options?: { suppressSessionExpired?: boolean }
+    ) => {
       const version = ++requestVersionRef.current
       statusRef.current = nextStatus
       setStatus(nextStatus)
@@ -106,7 +112,12 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
       setLoadingMore(false)
       setError(null)
       try {
-        const page = await watchApi.notifications({ status: nextStatus })
+        const page = await watchApi.notifications({
+          status: nextStatus,
+          ...(options?.suppressSessionExpired
+            ? { suppressSessionExpired: true }
+            : {}),
+        })
         if (version !== requestVersionRef.current) return
         setItems(page.items)
         notificationUnreadStateRef.current = new Map(

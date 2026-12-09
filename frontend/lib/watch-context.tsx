@@ -28,7 +28,7 @@ type WatchContextValue = {
   loading: boolean
   loaded: boolean
   error: string | null
-  load: () => Promise<void>
+  load: (options?: { suppressSessionExpired?: boolean }) => Promise<void>
   createRule: (
     payload: WatchRuleCreateRequest
   ) => Promise<WatchRuleCreateResult>
@@ -82,15 +82,16 @@ export function WatchProvider({ children }: { children: ReactNode }) {
     )
   }, [])
 
-  const load = useCallback(() => {
-    if (loadPromiseRef.current) return loadPromiseRef.current
-    setLoading(true)
-    setError(null)
-    const pending = Promise.all([
-      watchApi.rules(),
-      watchApi.overview(),
-      watchApi.preference(),
-    ])
+  const load = useCallback(
+    (options?: { suppressSessionExpired?: boolean }) => {
+      if (loadPromiseRef.current) return loadPromiseRef.current
+      setLoading(true)
+      setError(null)
+      const pending = Promise.all([
+        watchApi.rules(options),
+        watchApi.overview(options),
+        watchApi.preference(options),
+      ])
       .then(([nextRules, nextOverview, nextPreference]) => {
         rulesRef.current = nextRules
         setRules(nextRules)

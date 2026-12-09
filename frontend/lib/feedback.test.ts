@@ -10,7 +10,12 @@ const toastMock = vi.hoisted(() => ({
 
 vi.mock("sonner", () => ({ toast: toastMock }))
 
-import { feedbackMessage, notify } from "@/lib/feedback"
+import {
+  feedbackMessage,
+  markToasterMounted,
+  notify,
+  subscribeToasterDemand,
+} from "@/lib/feedback"
 
 describe("feedback", () => {
   beforeEach(() => vi.clearAllMocks())
@@ -59,5 +64,28 @@ describe("feedback", () => {
         })
       )
     )
+  })
+
+  it("queues pre-mount toasts, notifies demand subscriber, and flushes synchronously on mount", () => {
+    const demand = vi.fn()
+    const unsubscribe = subscribeToasterDemand(demand)
+    try {
+      demand.mockClear()
+      notify.success("已保存", { id: "queued-save" })
+      expect(demand).toHaveBeenCalledTimes(1)
+      expect(toastMock.success).not.toHaveBeenCalled()
+
+      const unmount = markToasterMounted(
+        toastMock as unknown as (typeof import("sonner"))["toast"]
+      )
+      expect(toastMock.success).toHaveBeenCalledWith("已保存", {
+        duration: 3_500,
+        id: "queued-save",
+        description: undefined,
+      })
+      unmount()
+    } finally {
+      unsubscribe()
+    }
   })
 })

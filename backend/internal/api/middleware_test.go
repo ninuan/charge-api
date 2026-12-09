@@ -118,6 +118,7 @@ func TestCacheHeadersSeparateHashedAssetsFromHTMLAndAPI(t *testing.T) {
 	cases := map[string]string{
 		"/_next/static/chunks/app.js":        "public, max-age=31536000, immutable",
 		"/favicon.ico?603d046c9a6fdfbb":      "public, max-age=31536000, immutable",
+		"/favicon.ico?arbitrary=1":           "public, max-age=86400",
 		"/favicon.ico":                       "public, max-age=86400",
 		"/dashboard/index.html":              "public, no-cache, no-transform",
 		"/":                                  "public, no-cache, no-transform",
@@ -461,5 +462,65 @@ func TestStaticHandlerServesPrecompressedBrotliAndGzipAndPreloadLink(t *testing.
 	hDecoded, err := io.ReadAll(hzr)
 	if err != nil || string(hDecoded) != string(htmlRaw) {
 		t.Fatalf("gz HTML decoded mismatch: err=%v", err)
+	}
+
+	// RFC 9110 q-value ordering prefers higher-q gzip over lower-q br, and ignores invalid q>1/Inf.
+	reqQ := httptest.NewRequest(http.MethodGet, "/_next/static/chunks/app.js", nil)
+	reqQ.Header.Set("Accept-Encoding", "gzip;q=1.0, br;q=0.5")
+	recQ := httptest.NewRecorder()
+	handler.ServeHTTP(recQ, reqQ)
+	if recQ.Code != http.StatusOK || recQ.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("q-value preference: status=%d encoding=%q, want gzip", recQ.Code, recQ.Header().Get("Content-Encoding"))
+	}
+	if encodingQuality("br;q=Inf, gzip;q=2.0", "br") != 0 || encodingQuality("br;q=Inf, gzip;q=2.0", "gzip") != 0 {
+		t.Fatalf("invalid q-values must be rejected")
+	}
+
+	// 412 Precondition Failed must clear Content-Encoding and Content-Length (valid HTTP framing).
+	req412 := httptest.NewRequest(http.MethodGet, "/_next/static/chunks/app.js", nil)
+	req412.Header.Set("Accept-Encoding", "br")
+	req412.Header.Set("If-Match", `"never-matches"`)
+	rec412 := httptest.NewRecorder()
+	handler.ServeHTTP(rec412, req412)
+	if rec412.Code != http.StatusPreconditionFailed {
+		t.Fatalf("If-Match status=%d, want 412", rec412.Code)
+	}
+	if rec412.Header().Get("Content-Encoding") != "" || rec412.Header().Get("Content-Length") != "" {
+		t.Fatalf("412 leaked encoding/length headers: encoding=%q length=%q", rec412.Header().Get("Content-Encoding"), rec412.Header().Get("Content-Length"))
+	}
+
+	// 304 Not Modified on pre-compressed asset must omit Content-Encoding and Content-Length.
+	req304 := httptest.NewRequest(http.MethodGet, "/_next/static/chunks/app.js", nil)
+	req304.Header.Set("Accept-Encoding", "br")
+	req304.Header.Set("If-None-Match", recBr.Header().Get("ETag"))
+	rec304 := httptest.NewRecorder()
+	handler.ServeHTTP(rec304, req304)
+	if rec304.Code != http.StatusNotModified {
+		t.Fatalf("If-None-Match br status=%d, want 304", rec304.Code)
+	}
+	if rec304.Header().Get("Content-Encoding") != "" || rec304.Header().Get("Content-Length") != "" {
+		t.Fatalf("304 leaked encoding/length headers: encoding=%q length=%q", rec304.Header().Get("Content-Encoding"), rec304.Header().Get("Content-Length"))
+	}
+
+	// 416 Range Not Satisfiable on pre-compressed asset must clear Content-Encoding.
+	req416 := httptest.NewRequest(http.MethodGet, "/_next/static/chunks/app.js", nil)
+	req416.Header.Set("Accept-Encoding", "br")
+	req416.Header.Set("Range", "bytes=999999-")
+	rec416 := httptest.NewRecorder()
+	handler.ServeHTTP(rec416, req416)
+	if rec416.Code != http.StatusRequestedRangeNotSatisfiable {
+		t.Fatalf("unsatisfiable range status=%d, want 416", rec416.Code)
+	}
+	if rec416.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("416 leaked Content-Encoding=%q", rec416.Header().Get("Content-Encoding"))
+	}
+
+	// Direct requests to internal .br / .gz sidecars must return 404 with no-store.
+	for _, sidecar := range []string{"/_next/static/chunks/app.js.br", "/_next/static/chunks/app.js.gz", "/index.html.br"} {
+		recSide := httptest.NewRecorder()
+		handler.ServeHTTP(recSide, httptest.NewRequest(http.MethodGet, sidecar, nil))
+		if recSide.Code != http.StatusNotFound || recSide.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("GET %s: status=%d cache=%q, want 404 no-store", sidecar, recSide.Code, recSide.Header().Get("Cache-Control"))
+		}
 	}
 }

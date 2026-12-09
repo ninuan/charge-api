@@ -1,6 +1,6 @@
 "use client"
 
-import type { FormEvent } from "react"
+import { useState, type FormEvent } from "react"
 
 import {
   Dialog,
@@ -41,6 +41,11 @@ export function PileModalDialog({
   onSave: (event: FormEvent) => void
   onRemove: () => void
 }) {
+  const [lastModal, setLastModal] = useState<"edit" | "remove">("edit")
+  if (modal !== null && modal !== lastModal) {
+    setLastModal(modal)
+  }
+  const displayModal = modal ?? lastModal
   return (
     <Dialog
       open={modal !== null}
@@ -49,15 +54,15 @@ export function PileModalDialog({
       <DialogContent className="workbench-dialog">
         <DialogHeader>
           <DialogTitle>
-            {modal === "edit" ? "编辑充电桩" : `移除 ${pileName}？`}
+            {displayModal === "edit" ? "编辑充电桩" : `移除 ${pileName}？`}
           </DialogTitle>
           <DialogDescription>
-            {modal === "edit"
+            {displayModal === "edit"
               ? "名称与位置备注只影响你的常用列表。"
               : "移除后关联提醒会结束，不会操作现场设备。"}
           </DialogDescription>
         </DialogHeader>
-        {modal === "edit" ? (
+        {displayModal === "edit" ? (
           <form onSubmit={onSave}>
             <FieldGroup>
               <Field>

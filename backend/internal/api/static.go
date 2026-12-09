@@ -37,6 +37,46 @@ type cachedHTML struct {
 	preloadLinks []string
 }
 
+// precompressedResponseWriter attaches Content-Encoding and (on 200 non-range)
+// Content-Length only for body-bearing success responses so 304 / 412 / 416 /
+// 5xx responses produced by http.ServeContent keep valid HTTP framing.
+type precompressedResponseWriter struct {
+	http.ResponseWriter
+	encoding    string
+	size        int64
+	setLength   bool
+	wroteHeader bool
+}
+
+func (w *precompressedResponseWriter) WriteHeader(status int) {
+	if w.wroteHeader {
+		return
+	}
+	w.wroteHeader = true
+	h := w.Header()
+	if status == http.StatusOK || status == http.StatusPartialContent {
+		h.Set("Content-Encoding", w.encoding)
+		if status == http.StatusOK && w.setLength {
+			h.Set("Content-Length", strconv.FormatInt(w.size, 10))
+		}
+	} else {
+		h.Del("Content-Encoding")
+		h.Del("Content-Length")
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *precompressedResponseWriter) Write(p []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *precompressedResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 // StaticHandler hashes the same bytes it serves, so a build replacement never
 // combines new HTML with a stale policy. Only trusted exported HTML is hashed.
 // When pre-compressed .br / .gz sidecar files exist (produced by build:static),
@@ -140,43 +180,39 @@ func StaticHandler(directory string) http.Handler {
 		if r.Method == http.MethodHead || r.Method == http.MethodOptions {
 			return false
 		}
-		if strings.HasSuffix(origName, ".br") || strings.HasSuffix(origName, ".gz") {
-			return false
-		}
-		accept := r.Header.Get("Accept-Encoding")
-		candidates := [2]struct {
-			enc    string
-			suffix string
-		}{
-			{"br", ".br"},
-			{"gzip", ".gz"},
-		}
-		for _, c := range candidates {
-			if !acceptsEncoding(accept, c.enc) {
-				continue
+		for _, enc := range preferredEncodings(r.Header.Get("Accept-Encoding")) {
+			suffix := ".gz"
+			if enc == "br" {
+				suffix = ".br"
 			}
-			encFile, err := root.Open(origName + c.suffix)
+			encFile, err := root.Open(origName + suffix)
 			if err != nil {
 				continue
 			}
-			encInfo, statErr := encFile.Stat()
-			if statErr != nil || !encInfo.Mode().IsRegular() || encInfo.Size() == 0 ||
-				encInfo.ModTime().Before(origMod.Add(-2*time.Second)) {
-				_ = encFile.Close()
-				continue
+			served := func() bool {
+				defer encFile.Close()
+				encInfo, statErr := encFile.Stat()
+				if statErr != nil || !encInfo.Mode().IsRegular() || encInfo.Size() == 0 ||
+					encInfo.ModTime().Before(origMod.Add(-2*time.Second)) {
+					return false
+				}
+				if contentType != "" {
+					w.Header().Set("Content-Type", contentType)
+				}
+				addVaryHeader(w.Header(), "Accept-Encoding")
+				w.Header().Set("ETag", weakFileETag(encInfo, enc))
+				pw := &precompressedResponseWriter{
+					ResponseWriter: w,
+					encoding:       enc,
+					size:           encInfo.Size(),
+					setLength:      r.Header.Get("Range") == "",
+				}
+				http.ServeContent(pw, r, origName, encInfo.ModTime(), encFile)
+				return true
+			}()
+			if served {
+				return true
 			}
-			if contentType != "" {
-				w.Header().Set("Content-Type", contentType)
-			}
-			addVaryHeader(w.Header(), "Accept-Encoding")
-			w.Header().Set("Content-Encoding", c.enc)
-			w.Header().Set("ETag", weakFileETag(encInfo, c.enc))
-			if r.Header.Get("Range") == "" {
-				w.Header().Set("Content-Length", strconv.FormatInt(encInfo.Size(), 10))
-			}
-			http.ServeContent(w, r, origName, encInfo.ModTime(), encFile)
-			_ = encFile.Close()
-			return true
 		}
 		return false
 	}
@@ -185,6 +221,11 @@ func StaticHandler(directory string) http.Handler {
 		name := path.Clean("/" + r.URL.Path)
 		if strings.HasSuffix(r.URL.Path, "/") {
 			name = path.Join(name, "index.html")
+		}
+		// Never expose internal pre-compressed sidecar files directly.
+		if strings.HasSuffix(name, ".br") || strings.HasSuffix(name, ".gz") {
+			serveNotFound(w, r, name)
+			return
 		}
 		if !strings.HasSuffix(name, ".html") {
 			file, err := root.Open(name)
@@ -218,9 +259,24 @@ func StaticHandler(directory string) http.Handler {
 				return
 			}
 			contentType := staticContentType(name)
-			if tryServePrecompressed(w, r, name, info.ModTime(), contentType) {
+			if r.Method != http.MethodHead && r.Method != http.MethodOptions &&
+				len(preferredEncodings(r.Header.Get("Accept-Encoding"))) > 0 {
+				// Release the raw FD before checking/streaming a pre-compressed sidecar.
 				_ = file.Close()
-				return
+				if tryServePrecompressed(w, r, name, info.ModTime(), contentType) {
+					return
+				}
+				file, err = root.Open(name)
+				if err != nil {
+					serveNotFound(w, r, name)
+					return
+				}
+				info, statErr = file.Stat()
+				if statErr != nil || !info.Mode().IsRegular() {
+					_ = file.Close()
+					serveNotFound(w, r, name)
+					return
+				}
 			}
 			defer file.Close()
 			if contentType != "" {
@@ -249,24 +305,27 @@ func StaticHandler(directory string) http.Handler {
 			w.Header().Add("Link", link)
 		}
 		if r.Method != http.MethodHead {
-			accept := r.Header.Get("Accept-Encoding")
-			if acceptsEncoding(accept, "br") && len(entry.brBody) > 0 {
-				w.Header().Set("Content-Encoding", "br")
-				w.Header().Set("ETag", entry.etagBr)
-				if r.Header.Get("Range") == "" {
-					w.Header().Set("Content-Length", strconv.Itoa(len(entry.brBody)))
+			for _, enc := range preferredEncodings(r.Header.Get("Accept-Encoding")) {
+				var body []byte
+				var etag string
+				if enc == "br" && len(entry.brBody) > 0 {
+					body = entry.brBody
+					etag = entry.etagBr
+				} else if enc == "gzip" && len(entry.gzBody) > 0 {
+					body = entry.gzBody
+					etag = entry.etagGz
 				}
-				http.ServeContent(w, r, name, entry.modTime, bytes.NewReader(entry.brBody))
-				return
-			}
-			if acceptsEncoding(accept, "gzip") && len(entry.gzBody) > 0 {
-				w.Header().Set("Content-Encoding", "gzip")
-				w.Header().Set("ETag", entry.etagGz)
-				if r.Header.Get("Range") == "" {
-					w.Header().Set("Content-Length", strconv.Itoa(len(entry.gzBody)))
+				if len(body) > 0 {
+					w.Header().Set("ETag", etag)
+					pw := &precompressedResponseWriter{
+						ResponseWriter: w,
+						encoding:       enc,
+						size:           int64(len(body)),
+						setLength:      r.Header.Get("Range") == "",
+					}
+					http.ServeContent(pw, r, name, entry.modTime, bytes.NewReader(body))
+					return
 				}
-				http.ServeContent(w, r, name, entry.modTime, bytes.NewReader(entry.gzBody))
-				return
 			}
 		}
 		w.Header().Set("ETag", entry.etag)
