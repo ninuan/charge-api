@@ -2,7 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import zlib from "node:zlib"
 
-const distDir = path.resolve(process.cwd(), "dist")
+const distDir = path.resolve(process.cwd(), process.argv[2] || "dist")
 const minBytes = 512
 const compressibleExts = new Set([
   ".js",

@@ -226,6 +226,7 @@ if [[ -f charge-server ]]; then
 fi
 rm -rf ../frontend/dist.new ../frontend/dist.prev ../frontend/dist.failed
 rsync -a --delete ../frontend/out/ ../frontend/dist.new/
+node ../frontend/scripts/precompress.mjs ../frontend/dist.new
 service_name=$service_name_quoted
 health_url=$health_url_quoted
 rollback_release() {
